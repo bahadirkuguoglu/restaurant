@@ -1,104 +1,74 @@
-"use client";
+'use client';
 
-import { useEffect, useState } from "react";
-import { useParams } from "next/navigation";
-import Link from "next/link";
-import { supabase } from "@/lib/supabase";
-import {
-  UtensilsCrossed,
-  Plus,
-  Minus,
-  ShoppingBag,
-  CheckCircle2,
-  ArrowLeft,
-  BellRing,
-} from "lucide-react";
+import React, { useEffect, useState } from 'react';
+import { useParams } from 'next/navigation';
+import { createClient } from '@supabase/supabase-js';
+import { Bell, ShoppingBag, Plus, Minus, CheckCircle2, UtensilsCrossed } from 'lucide-react';
+
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+);
 
 interface MenuItem {
   id: string;
   name: string;
-  description?: string | null;
+  description: string | null;
   price: number;
-  category?: string | null;
-  is_available?: boolean | null;
+  category: string | null;
+  is_available: boolean;
 }
 
 interface CartItem {
   item: MenuItem;
   quantity: number;
+  note: string;
 }
 
-const FALLBACK_MENU: MenuItem[] = [
-  {
-    id: "demo-1",
-    name: "Izgara Köfte",
-    description: "Özel baharatlı el yapımı köfte, közlenmiş biber ve pilav ile.",
-    price: 340,
-    category: "Ana Yemekler",
-    is_available: true,
-  },
-  {
-    id: "demo-2",
-    name: "Tavuk Şiş",
-    description: "Marine edilmiş yumuşak tavuk parçaları ve taze yeşillik eşliğinde.",
-    price: 290,
-    category: "Ana Yemekler",
-    is_available: true,
-  },
-  {
-    id: "demo-3",
-    name: "Mevsim Salata",
-    description: "Taze mevsim yeşillikleri, zeytinyağı ve limon sosu ile.",
-    price: 130,
-    category: "Başlangıçlar",
-    is_available: true,
-  },
-  {
-    id: "demo-4",
-    name: "Ayran",
-    description: "Soğuk ve köpüklü yayık ayranı.",
-    price: 55,
-    category: "İçecekler",
-    is_available: true,
-  },
-];
-
-export default function TableMenuPage() {
-  const params = useParams<{ id: string }>();
-  const tableId = params?.id ?? "1";
+export default function MasaPage() {
+  const params = useParams();
+  const masaNo = String(params?.id ?? '1');
 
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [selectedCategory, setSelectedCategory] = useState<string>('Tümü');
   const [cart, setCart] = useState<CartItem[]>([]);
-  const [submitting, setSubmitting] = useState(false);
-  const [orderSent, setOrderSent] = useState(false);
-  const [waiterCalled, setWaiterCalled] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [callingWaiter, setCallingWaiter] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    async function loadMenu() {
+    const fetchMenu = async () => {
       setLoading(true);
-      setErrorMsg(null);
+      const { data, error } = await supabase
+        .from('menu_items')
+        .select('*')
+        .eq('is_available', true)
+        .order('category', { ascending: true })
+        .order('name', { ascending: true });
 
-      const { data, error } = await supabase.from("menu_items").select("*");
-
-      if (error || !data || data.length === 0) {
-        setMenuItems(FALLBACK_MENU);
+      if (error) {
+        setErrorMessage('Menü yüklenirken hata oluştu: ' + error.message);
       } else {
-        const availableItems = data.filter(
-          (row: MenuItem) => row.is_available !== false
-        );
-        setMenuItems(availableItems.length > 0 ? availableItems : FALLBACK_MENU);
+        setMenuItems(data || []);
       }
-
       setLoading(false);
-    }
+    };
 
-    loadMenu();
+    fetchMenu();
   }, []);
 
-  function addToCart(item: MenuItem) {
-    setOrderSent(false);
+  const categories = ['Tümü', ...Array.from(new Set(menuItems.map((m) => m.category || 'Diğer')))];
+
+  const filteredItems =
+    selectedCategory === 'Tümü'
+      ? menuItems
+      : menuItems.filter((m) => (m.category || 'Diğer') === selectedCategory);
+
+  const addToCart = (item: MenuItem) => {
+    setStatusMessage(null);
+    setErrorMessage(null);
     setCart((prev) => {
       const existing = prev.find((c) => c.item.id === item.id);
       if (existing) {
@@ -106,177 +76,189 @@ export default function TableMenuPage() {
           c.item.id === item.id ? { ...c, quantity: c.quantity + 1 } : c
         );
       }
-      return [...prev, { item, quantity: 1 }];
+      return [...prev, { item, quantity: 1, note: '' }];
     });
-  }
+  };
 
-  function updateQuantity(itemId: string, delta: number) {
+  const updateQuantity = (id: string, delta: number) => {
     setCart((prev) =>
       prev
-        .map((c) =>
-          c.item.id === itemId ? { ...c, quantity: c.quantity + delta } : c
-        )
+        .map((c) => (c.item.id === id ? { ...c, quantity: c.quantity + delta } : c))
         .filter((c) => c.quantity > 0)
     );
-  }
+  };
 
-  const totalAmount = cart.reduce(
-    (sum, c) => sum + Number(c.item.price || 0) * c.quantity,
-    0
-  );
+  const updateNote = (id: string, note: string) => {
+    setCart((prev) => prev.map((c) => (c.item.id === id ? { ...c, note } : c)));
+  };
 
-  async function handleSendOrder() {
+  const totalAmount = cart.reduce((sum, c) => sum + Number(c.item.price) * c.quantity, 0);
+
+  const handleSendOrder = async () => {
     if (cart.length === 0) return;
-    setSubmitting(true);
-    setErrorMsg(null);
+    setSubmittingOrder(true);
+    setStatusMessage(null);
+    setErrorMessage(null);
 
     const payload = {
-      table_number: String(tableId),
-      status: "pending",
+      table_number: masaNo,
+      status: 'pending',
       total_price: totalAmount,
       items: cart.map((c) => ({
         id: c.item.id,
         name: c.item.name,
         price: c.item.price,
         quantity: c.quantity,
+        note: c.note.trim() || null,
       })),
     };
 
-    const { error } = await supabase.from("orders").insert([payload]);
+    const { error } = await supabase.from('orders').insert([payload]);
 
+    setSubmittingOrder(false);
     if (error) {
-      setErrorMsg(
-        "Sipariş kaydedilirken bir sorun oluştu: " + error.message
-      );
-      setSubmitting(false);
-      return;
+      setErrorMessage('Sipariş gönderilemedi: ' + error.message);
+    } else {
+      setCart([]);
+      setStatusMessage(`Masa ${masaNo} için siparişiniz mutfağa/panele iletildi!`);
     }
+  };
 
-    setCart([]);
-    setOrderSent(true);
-    setSubmitting(false);
-  }
+  const handleCallWaiter = async () => {
+    setCallingWaiter(true);
+    setStatusMessage(null);
+    setErrorMessage(null);
 
-  async function handleCallWaiter() {
-    setWaiterCalled(true);
-    await supabase.from("table_calls").insert([
+    const { error } = await supabase.from('table_calls').insert([
       {
-        table_number: String(tableId),
-        status: "calling",
+        table_number: masaNo,
+        status: 'calling',
       },
     ]);
-    setTimeout(() => setWaiterCalled(false), 4000);
-  }
+
+    setCallingWaiter(false);
+    if (error) {
+      setErrorMessage('Garson çağrısı gönderilemedi: ' + error.message);
+    } else {
+      setStatusMessage(`Masa ${masaNo} için garson çağrısı iletildi.`);
+    }
+  };
 
   return (
-    <main className="min-h-screen bg-slate-50 text-slate-900 pb-36">
-      <header className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 py-3">
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Link
-              href="/"
-              className="p-2 rounded-lg border border-slate-200 hover:bg-slate-100 transition"
-              aria-label="Ana Sayfa"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </Link>
-            <div>
-              <div className="flex items-center gap-2">
-                <UtensilsCrossed className="w-4 h-4 text-amber-600" />
-                <span className="font-bold text-slate-900">Masa {tableId}</span>
-              </div>
-              <p className="text-xs text-slate-500">Dijital QR Menü</p>
-            </div>
+    <div className="min-h-screen bg-stone-50 text-stone-900 pb-36">
+      {/* Üst Bar */}
+      <header className="sticky top-0 z-20 bg-white border-b border-stone-200 px-4 py-3 flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <div className="bg-amber-600 text-white p-2 rounded-xl">
+            <UtensilsCrossed className="w-5 h-5" />
           </div>
-
-          <button
-            type="button"
-            onClick={handleCallWaiter}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-800 text-xs font-semibold hover:bg-amber-100 transition"
-          >
-            <BellRing className="w-3.5 h-3.5" />
-            <span>{waiterCalled ? "Garson Çağrıldı" : "Garson Çağır"}</span>
-          </button>
+          <div>
+            <h1 className="font-bold text-base leading-tight">Masa {masaNo}</h1>
+            <p className="text-xs text-stone-500">Dijital Menü & Sipariş</p>
+          </div>
         </div>
+
+        <button
+          onClick={handleCallWaiter}
+          disabled={callingWaiter}
+          className="flex items-center gap-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 font-medium text-sm px-3.5 py-2 rounded-xl transition disabled:opacity-50"
+        >
+          <Bell className="w-4 h-4" />
+          {callingWaiter ? 'Çağrılıyor...' : 'Garson Çağır'}
+        </button>
       </header>
 
-      <div className="max-w-3xl mx-auto p-4 space-y-6">
-        {orderSent && (
-          <div className="flex items-center gap-3 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800">
-            <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-600" />
-            <div className="text-sm font-medium">
-              Siparişiniz mutfağa iletildi! En kısa sürede hazırlanacaktır.
-            </div>
+      <main className="max-w-3xl mx-auto px-4 pt-4 space-y-5">
+        {statusMessage && (
+          <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-sm">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{statusMessage}</span>
           </div>
         )}
 
-        {errorMsg && (
-          <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm">
-            {errorMsg}
+        {errorMessage && (
+          <div className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-xl text-sm">
+            {errorMessage}
           </div>
         )}
 
+        {/* Kategori Seçimi */}
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              onClick={() => setSelectedCategory(cat)}
+              className={`px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition ${
+                selectedCategory === cat
+                  ? 'bg-stone-900 text-white'
+                  : 'bg-white text-stone-700 border border-stone-200 hover:bg-stone-100'
+              }`}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+
+        {/* Menü Ürünleri */}
         {loading ? (
-          <div className="py-16 text-center text-slate-500 text-sm">
-            Menü yükleniyor...
+          <div className="text-center py-12 text-stone-500 text-sm">Menü yükleniyor...</div>
+        ) : filteredItems.length === 0 ? (
+          <div className="text-center py-12 bg-white rounded-2xl border border-stone-200 text-stone-500 text-sm">
+            Bu kategoride gösterilecek ürün bulunamadı.
           </div>
         ) : (
-          <div className="space-y-3">
-            <h2 className="text-lg font-bold text-slate-800">Menü</h2>
-            {menuItems.map((item) => {
+          <div className="grid gap-3">
+            {filteredItems.map((item) => {
               const inCart = cart.find((c) => c.item.id === item.id);
               return (
                 <div
                   key={item.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between gap-4 shadow-sm"
+                  className="bg-white border border-stone-200 rounded-2xl p-4 flex items-start justify-between gap-4"
                 >
                   <div className="space-y-1">
-                    {item.category && (
-                      <span className="inline-block text-[11px] font-medium px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
-                        {item.category}
-                      </span>
-                    )}
-                    <h3 className="font-semibold text-slate-900">
-                      {item.name}
-                    </h3>
+                    <div className="flex items-center gap-2">
+                      <h2 className="font-semibold text-base">{item.name}</h2>
+                      {item.category && (
+                        <span className="text-[11px] bg-stone-100 text-stone-600 px-2 py-0.5 rounded-full">
+                          {item.category}
+                        </span>
+                      )}
+                    </div>
                     {item.description && (
-                      <p className="text-xs text-slate-500 line-clamp-2">
-                        {item.description}
-                      </p>
+                      <p className="text-sm text-stone-500">{item.description}</p>
                     )}
-                    <p className="font-bold text-amber-700 text-sm pt-1">
-                      {Number(item.price).toFixed(2)} ₺
+                    <p className="font-bold text-amber-700 pt-1">
+                      {Number(item.price).toLocaleString('tr-TR')} ₺
                     </p>
                   </div>
 
                   {inCart ? (
-                    <div className="flex items-center gap-2 bg-slate-100 rounded-xl p-1">
+                    <div className="flex items-center gap-2 bg-stone-100 rounded-xl p-1 shrink-0">
                       <button
-                        type="button"
                         onClick={() => updateQuantity(item.id, -1)}
-                        className="p-1.5 rounded-lg bg-white text-slate-700 shadow-sm hover:bg-slate-50"
+                        className="p-1.5 hover:bg-white rounded-lg transition"
+                        aria-label="Azalt"
                       >
                         <Minus className="w-4 h-4" />
                       </button>
-                      <span className="w-6 text-center text-sm font-bold">
+                      <span className="font-semibold text-sm w-5 text-center">
                         {inCart.quantity}
                       </span>
                       <button
-                        type="button"
                         onClick={() => updateQuantity(item.id, 1)}
-                        className="p-1.5 rounded-lg bg-white text-slate-700 shadow-sm hover:bg-slate-50"
+                        className="p-1.5 hover:bg-white rounded-lg transition"
+                        aria-label="Artır"
                       >
                         <Plus className="w-4 h-4" />
                       </button>
                     </div>
                   ) : (
                     <button
-                      type="button"
                       onClick={() => addToCart(item)}
-                      className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition shrink-0"
+                      className="flex items-center gap-1 bg-stone-900 hover:bg-stone-800 text-white text-sm font-medium px-3.5 py-2 rounded-xl shrink-0 transition"
                     >
                       <Plus className="w-4 h-4" />
-                      <span>Ekle</span>
+                      Ekle
                     </button>
                   )}
                 </div>
@@ -284,36 +266,60 @@ export default function TableMenuPage() {
             })}
           </div>
         )}
-      </div>
 
-      {cart.length > 0 && (
-        <div className="fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 p-4 shadow-lg">
-          <div className="max-w-3xl mx-auto flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-amber-100 text-amber-800">
-                <ShoppingBag className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="text-xs text-slate-500">
-                  {cart.reduce((acc, c) => acc + c.quantity, 0)} ürün seçildi
-                </p>
-                <p className="text-base font-bold text-slate-900">
-                  {totalAmount.toFixed(2)} ₺
-                </p>
-              </div>
+        {/* Sepet & Not Alanı */}
+        {cart.length > 0 && (
+          <section className="bg-white border border-stone-200 rounded-2xl p-4 space-y-3">
+            <h3 className="font-bold text-base flex items-center gap-2">
+              <ShoppingBag className="w-4 h-4 text-amber-600" />
+              Sepetiniz
+            </h3>
+
+            <div className="space-y-3">
+              {cart.map((c) => (
+                <div key={c.item.id} className="border-b border-stone-100 pb-3 last:border-b-0 last:pb-0 space-y-2">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="font-medium">
+                      {c.quantity}x {c.item.name}
+                    </span>
+                    <span className="font-semibold">
+                      {(Number(c.item.price) * c.quantity).toLocaleString('tr-TR')} ₺
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Ürün notu (ör. az acılı, sos ayrı)..."
+                    value={c.note}
+                    onChange={(e) => updateNote(c.item.id, e.target.value)}
+                    className="w-full text-xs border border-stone-200 rounded-lg px-3 py-1.5 focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+              ))}
             </div>
+          </section>
+        )}
+      </main>
 
+      {/* Alt Sabit Sipariş Barı */}
+      {cart.length > 0 && (
+        <div className="fixed bottom-0 inset-x-0 bg-white border-t border-stone-200 p-4 z-20">
+          <div className="max-w-3xl mx-auto flex items-center justify-between gap-4">
+            <div>
+              <p className="text-xs text-stone-500">Toplam Tutar</p>
+              <p className="text-lg font-bold text-stone-900">
+                {totalAmount.toLocaleString('tr-TR')} ₺
+              </p>
+            </div>
             <button
-              type="button"
-              disabled={submitting}
               onClick={handleSendOrder}
-              className="px-5 py-3 rounded-xl bg-emerald-600 text-white text-sm font-semibold hover:bg-emerald-700 disabled:opacity-50 transition"
+              disabled={submittingOrder}
+              className="bg-amber-600 hover:bg-amber-700 text-white font-semibold px-6 py-3 rounded-xl transition disabled:opacity-50"
             >
-              {submitting ? "Gönderiliyor..." : "Siparişi Gönder"}
+              {submittingOrder ? 'Gönderiliyor...' : 'Siparişi Gönder'}
             </button>
           </div>
         </div>
       )}
-    </main>
+    </div>
   );
 }
